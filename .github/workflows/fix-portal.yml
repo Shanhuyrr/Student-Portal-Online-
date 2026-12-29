@@ -1,0 +1,114 @@
+# Takes the portal source, tests it on a real Oracle database, then publishes it.
+name: Fix and publish portal
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/fix-portal.yml]
+permissions:
+  contents: write
+jobs:
+  fix-portal:
+    runs-on: ubuntu-latest
+    services:
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: test-only-1
+          APP_USER: portal
+          APP_USER_PASSWORD: test-only-1
+        ports: ['1521:1521']
+        options: --health-cmd healthcheck.sh --health-interval 10s --health-timeout 5s --health-retries 40
+    env:
+      DB_PASSWORD: test-only-1
+      SECRET_KEY: test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Take the source and fix it
+        run: |
+          set -e
+          git fetch -q --depth 1 origin portal-source
+          git checkout FETCH_HEAD -- .
+          git rm -q -f --ignore-unmatch script.js style.css index.html
+          python - <<'EOF_PY'
+          def change(path, old, new):
+              s = open(path).read()
+              assert s.count(old) == 1, (path, old)
+              open(path, 'w').write(s.replace(old, new))
+          change('backend/app.py', "!= u['salt'][:8]: session.clear(); return jsonify(error='Please sign in.'), 401\n            if roles", "!= u['salt'][:8]:\n                if session.get('ok'): session.clear()  # keep a sign in that still waits for the face\n                return jsonify(error='Please sign in.'), 401\n            if roles")
+          change('backend/test_api.py', "def do(c, name, **b)", "def do(c, name, /, **b)")
+          EOF_PY
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
+          git add -A
+          git commit -qm "Rebuild the student portal with Oracle PL/SQL, Flask, Node.js and React"
+      - name: Test on Oracle
+        run: |
+          set -euo pipefail
+          exec > >(tee /tmp/run.log) 2>&1
+          pip install -q -r backend/requirements.txt
+          python backend/seed.py /tmp/seed.json
+          python backend/setup_db.py /tmp/seed.json
+          cd backend
+          SEED=/tmp/seed.json python -m pytest -q test_api.py
+          (gunicorn -b 127.0.0.1:5000 app:app & cd ../node && node server.js & sleep 5)
+          python - <<'EOF_PY'
+          import json, urllib.request
+          pw = next(u['password'] for u in json.load(open('/tmp/seed.json'))['users'] if u['id'] == 'admin')
+          r = urllib.request.Request('http://localhost:8080/api/login', json.dumps({'id': 'admin', 'password': pw}).encode(), {'Content-Type': 'application/json', 'Origin': 'http://localhost:8080'})
+          assert json.load(urllib.request.urlopen(r)) == {'need': None}
+          print('Node.js to Flask to Oracle works')
+          EOF_PY
+          pkill -f server.js; pkill gunicorn; sleep 1
+      - name: Build and publish
+        run: |
+          set -euo pipefail
+          exec > >(tee -a /tmp/run.log) 2>&1
+          python backend/vault.py /tmp/seed.json frontend/public/vault
+          cd frontend
+          npm install --no-audit --no-fund
+          npm run build
+          npm run build:pages
+          cd ..
+          cp -r docs/. .
+          rm -r docs
+          touch .nojekyll
+          (cd node && DB= node server.js & sleep 2; curl -fsS localhost:8080 | grep -q 'Student Portal'; pkill -f server.js)
+          git add -A
+          git commit -qm "Build the website with encrypted records"
+          git push origin HEAD:main
+      - name: Seal the records
+        run: |
+          # The records with passwords, locked with a public key so that only the owner's copy can be opened
+          python - <<'EOF_PY'
+          import base64, gzip, os
+          from cryptography.hazmat.primitives import hashes
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+          me = X25519PrivateKey.generate()
+          key = HKDF(hashes.SHA256(), 32, None, b'records').derive(me.exchange(X25519PublicKey.from_public_bytes(base64.b64decode('XqKuD0v06pjPUDLEzt9ncjFQ1/zfTgoXcDhbinVST3Q='))))
+          iv = os.urandom(12)
+          open('/tmp/records.bin', 'wb').write(me.public_key().public_bytes_raw() + iv + AESGCM(key).encrypt(iv, gzip.compress(open('/tmp/seed.json', 'rb').read()), None))
+          EOF_PY
+          git checkout -q --orphan sealed-records
+          git rm -rfq --cached .
+          cp /tmp/records.bin records.bin
+          git add -f records.bin
+          git commit -qm "Sealed records"
+          git push -f origin sealed-records
+          git push -q origin --delete portal-source portal-log || true
+      - name: Keep the log
+        if: failure()
+        run: |
+          git checkout -q --orphan portal-log
+          git rm -rfq --cached .
+          cp /tmp/run.log run.log
+          git add -f run.log
+          git commit -qm "Log"
+          git push -f origin portal-log
