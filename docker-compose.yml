@@ -1,0 +1,23 @@
+# Runs the whole portal: docker compose up --build, then open http://localhost:8080
+services:
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment: { ORACLE_PASSWORD: '${DB_PASSWORD:?Set DB_PASSWORD}', APP_USER: portal, APP_USER_PASSWORD: '${DB_PASSWORD}' }
+    volumes: ['oracle:/opt/oracle/oradata']
+    healthcheck: { test: healthcheck.sh, interval: 10s, retries: 40 }
+  flask:
+    image: python:3.13-slim
+    working_dir: /app/backend
+    volumes: ['.:/app']
+    environment: { DB_PASSWORD: '${DB_PASSWORD}', DB_DSN: oracle/FREEPDB1, SECRET_KEY: '${SECRET_KEY:?Set SECRET_KEY}' }
+    command: sh -c "pip install -q -r requirements.txt && gunicorn -w 2 -b 0.0.0.0:5000 app:app"
+    depends_on: { oracle: { condition: service_healthy } }
+  node:
+    image: node:22-slim
+    working_dir: /app
+    volumes: ['.:/app']
+    environment: { FLASK_URL: 'http://flask:5000' }
+    command: sh -c "cd frontend && npm install && npm run build && node ../node/server.js"
+    ports: ['8080:8080']
+    depends_on: [flask]
+volumes: { oracle: {} }

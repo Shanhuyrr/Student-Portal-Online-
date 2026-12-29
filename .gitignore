@@ -1,0 +1,6 @@
+node_modules/
+frontend/dist/
+frontend/public/models/
+frontend/public/vault/
+backend/seed.json
+__pycache__/
