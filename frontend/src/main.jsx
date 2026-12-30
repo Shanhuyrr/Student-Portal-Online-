@@ -4,7 +4,7 @@ import { LogOut, Menu, X } from 'lucide-react';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/oswald';
 import './style.css';
-import { Brand, Home, Login } from './Home.jsx';
+import { Brand, Demo, Home, Login } from './Home.jsx';
 import { adminPages } from './admin.jsx';
 import { staffPages } from './staff.jsx';
 import { api, isPages } from './store.js';
@@ -31,7 +31,7 @@ function App() {
     <div className="app">
       <header className="bar-top"><button className="menu" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? <X /> : <Menu />}</button><Brand /><span>{d.user.name}</span></header>
       <aside className={menu ? 'open' : ''}><Brand /><nav>{Object.entries(pages).filter(([, v]) => v[0]).map(([k, v]) => <a key={k} href={'#' + k} aria-current={k === now ? 'page' : undefined}>{v[0]}</a>)}</nav><div className="me"><b>{d.user.name}</b><small>{d.user.id.toUpperCase()}</small><button onClick={async () => { await api.logout(); setD(null); window.location.hash = 'home'; }}><LogOut />Sign out</button></div></aside>
-      <main id="main">{isPages && d.role !== 'student' && <p className="hint">GitHub version: your changes stay in this browser. Students who sign in on this computer see them.</p>}<View key={now + (arg || '')} d={d} act={act} reload={load} id={arg} /></main>
+      <main id="main"><img className="mark" src="logo.avif" alt="" />{isPages && d.role !== 'student' && <p className="hint">GitHub version: your changes stay in this browser. Students who sign in on this computer see them.</p>}<View key={now + (arg || '')} d={d} act={act} reload={load} id={arg} /><Demo /></main>
     </div>
   );
 }
