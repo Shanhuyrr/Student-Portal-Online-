@@ -1,6 +1,6 @@
 # Student Portal Online
 
-University portal with Face ID sign in, online exams, exam centre, results, attendance, fees and notices. It has separate pages for students, staff and the admin. The university, people and records are made up.
+University portal with Face ID sign in, online exams, exam centre, results, attendance, fees and notices. It has separate pages for students, staff and the admin. This is a student demo project, not the official website of the University of Haripur. The people and records are made up.
 
 | Part | Folder | What it does |
 |---|---|---|
